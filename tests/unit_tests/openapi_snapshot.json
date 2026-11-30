@@ -5426,32 +5426,6 @@
         "title": "ShippingLine",
         "type": "object"
       },
-      "ShopAbout": {
-        "description": "What a shop says about itself, per translation slot: the markdown of its storefront \"About\" page.",
-        "properties": {
-          "alt1": {
-            "$ref": "#/components/schemas/ShopAboutSlot"
-          },
-          "alt2": {
-            "$ref": "#/components/schemas/ShopAboutSlot"
-          },
-          "main": {
-            "$ref": "#/components/schemas/ShopAboutSlot"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "main",
-          "alt1",
-          "alt2"
-        ],
-        "title": "ShopAbout",
-        "type": "object"
-      },
       "ShopAboutSlot": {
         "properties": {
           "about": {
@@ -5744,6 +5718,41 @@
           }
         },
         "title": "ShopLanguages",
+        "type": "object"
+      },
+      "ShopProfile": {
+        "description": "About text and settings for the requested shop.",
+        "properties": {
+          "alt1": {
+            "$ref": "#/components/schemas/ShopAboutSlot"
+          },
+          "alt2": {
+            "$ref": "#/components/schemas/ShopAboutSlot"
+          },
+          "can_write": {
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "main": {
+            "$ref": "#/components/schemas/ShopAboutSlot"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "shop": {
+            "$ref": "#/components/schemas/MyShopSchema"
+          }
+        },
+        "required": [
+          "name",
+          "main",
+          "alt1",
+          "alt2",
+          "shop",
+          "can_write"
+        ],
+        "title": "ShopProfile",
         "type": "object"
       },
       "ShopSchema": {
@@ -6481,7 +6490,7 @@
   "info": {
     "description": "Backend for ShopVirge Shops.",
     "title": "ShopVirge API",
-    "version": "0.9.1"
+    "version": "0.9.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9327,7 +9336,7 @@
     },
     "/shops/{shop_id}/about": {
       "get": {
-        "description": "Returns the shop's own About text (markdown) for each translation slot (`main`, `alt1`, `alt2`), with the slot's `language_name`. Use it to learn what the shop sells and how it presents itself, so your answers and any copy you write fit that shop. A slot without a text has `about` null.",
+        "description": "Returns the shop's own About text (markdown) for each translation slot (`main`, `alt1`, `alt2`), with the slot's `language_name`. Use it to learn what the shop sells and how it presents itself, so your answers and any copy you write fit that shop. A slot without a text has `about` null. Also returns this shop's VAT rates, language settings, storefront URLs, and caller write access.",
         "operationId": "get_shop_about",
         "parameters": [
           {
@@ -9346,7 +9355,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ShopAbout"
+                  "$ref": "#/components/schemas/ShopProfile"
                 }
               }
             },

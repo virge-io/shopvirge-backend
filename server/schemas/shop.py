@@ -157,6 +157,13 @@ class MyShopSchema(ShopSchema):
     languages: ShopLanguages
 
 
+class ShopProfile(ShopAbout):
+    """About text and settings for the requested shop."""
+
+    shop: MyShopSchema
+    can_write: bool
+
+
 class MyShopsResponse(BoilerplateBaseModel):
     shops: List[MyShopSchema]
     is_admin: bool

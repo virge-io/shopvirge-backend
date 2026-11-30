@@ -145,6 +145,13 @@ def test_cognito_user_is_scoped_by_its_groups(mcp):
     assert not mine["structuredContent"]["is_admin"]
     assert status_of(session.call("list_products", shop_id=str(other))) == 403
 
+    profile = session.call("get_shop_about", shop_id=str(own))["structuredContent"]
+    assert profile["shop"]["id"] == str(own)
+    assert set(profile["shop"]["languages"]) == {"main", "alt1", "alt2"}
+    assert "vat_standard" in profile["shop"]
+    assert profile["can_write"] is True
+    assert status_of(session.call("get_shop_about", shop_id=str(other))) == 403
+
 
 def test_tool_call_is_recorded_with_source_mcp(mcp):
     """``via`` comes from fastmcp's request context, so the revision row says where the write came from."""
