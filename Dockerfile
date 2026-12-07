@@ -16,6 +16,8 @@ RUN uv sync --no-dev
 COPY ./server /app/server
 COPY ./migrations /app/migrations
 COPY ./alembic.ini /app/alembic.ini
+# Operational scripts, e.g. the demo catalogue seed (python scripts/seed_demo_catalog.py).
+COPY ./scripts /app/scripts
 
 ENV PATH="/app/.venv/bin:$PATH"
 

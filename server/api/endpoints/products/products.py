@@ -1,7 +1,8 @@
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from http import HTTPStatus
-from typing import Any, List, Literal
+from typing import Any, List, Literal, Optional
 from uuid import UUID
 
 import structlog
@@ -81,8 +82,31 @@ def get_multi(
             "`out_of_stock` returns products with stock = 0, `all` (default) returns everything."
         ),
     ),
+    price_min: Optional[Decimal] = Query(
+        None, ge=0, description="Only products with a price (ex VAT) of at least this amount."
+    ),
+    price_max: Optional[Decimal] = Query(
+        None, ge=0, description="Only products with a price (ex VAT) of at most this amount."
+    ),
+    modified_from: Optional[date] = Query(
+        None, description="Only products last modified on or after this date (YYYY-MM-DD)."
+    ),
+    modified_to: Optional[date] = Query(
+        None, description="Only products last modified on or before this date (YYYY-MM-DD)."
+    ),
     common: dict = Depends(common_parameters),
 ) -> List[ProductWithDefaultPrice]:
+    query = db.session.query(ProductTable).filter(ProductTable.shop_id == shop_id)
+    if price_min is not None:
+        query = query.filter(ProductTable.price >= price_min)
+    if price_max is not None:
+        query = query.filter(ProductTable.price <= price_max)
+    if modified_from is not None:
+        query = query.filter(ProductTable.modified_at >= datetime.combine(modified_from, time.min, tzinfo=timezone.utc))
+    if modified_to is not None:
+        query = query.filter(
+            ProductTable.modified_at < datetime.combine(modified_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        )
     products, header_range = product_crud.get_multi_by_shop_id(
         shop_id=shop_id,
         skip=common["skip"],
@@ -90,6 +114,7 @@ def get_multi(
         filter_parameters=common["filter"],
         sort_parameters=common["sort"],
         stock_status=stock_status,
+        query_parameter=query,
     )
     response.headers["Content-Range"] = header_range
 

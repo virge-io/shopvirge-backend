@@ -16,7 +16,6 @@ from ast import literal_eval
 from http import HTTPStatus
 from typing import List, Optional
 
-import boto3 as boto3
 from fastapi import HTTPException
 from more_itertools import chunked
 from sqlalchemy import String, cast
@@ -28,6 +27,8 @@ from structlog import get_logger
 from server.api.error_handling import raise_status
 from server.db import db
 from server.db.database import BaseModel
+from server.services.s3 import s3_client as _s3_client
+from server.services.s3 import s3_resource
 from server.settings import app_settings
 
 logger = get_logger(__name__)
@@ -42,33 +43,20 @@ VALID_SORT_KEYS = {
     "modified": "modified_at",
 }
 
-s3 = boto3.resource(
-    "s3",
-    aws_access_key_id=app_settings.S3_BUCKET_IMAGES_ACCESS_KEY_ID,
-    aws_secret_access_key=app_settings.S3_BUCKET_IMAGES_SECRET_ACCESS_KEY,
-    region_name="eu-central-1",
+s3 = s3_resource(app_settings.S3_BUCKET_IMAGES_ACCESS_KEY_ID, app_settings.S3_BUCKET_IMAGES_SECRET_ACCESS_KEY)
+
+s3_client = _s3_client(app_settings.S3_BUCKET_IMAGES_ACCESS_KEY_ID, app_settings.S3_BUCKET_IMAGES_SECRET_ACCESS_KEY)
+
+# Signs URLs that browsers use; differs from s3_client only when S3_PUBLIC_ENDPOINT_URL is set.
+s3_signing_client = _s3_client(
+    app_settings.S3_BUCKET_IMAGES_ACCESS_KEY_ID, app_settings.S3_BUCKET_IMAGES_SECRET_ACCESS_KEY, public=True
 )
 
-s3_client = boto3.client(
-    "s3",
-    aws_access_key_id=app_settings.S3_BUCKET_IMAGES_ACCESS_KEY_ID,
-    aws_secret_access_key=app_settings.S3_BUCKET_IMAGES_SECRET_ACCESS_KEY,
-    region_name="eu-central-1",
+s3_client_downloads = _s3_client(
+    app_settings.S3_BUCKET_DOWNLOADS_ACCESS_KEY_ID, app_settings.S3_BUCKET_DOWNLOADS_SECRET_ACCESS_KEY, public=True
 )
 
-s3_client_downloads = boto3.client(
-    "s3",
-    aws_access_key_id=app_settings.S3_BUCKET_DOWNLOADS_ACCESS_KEY_ID,
-    aws_secret_access_key=app_settings.S3_BUCKET_DOWNLOADS_SECRET_ACCESS_KEY,
-    region_name="eu-central-1",
-)
-
-s3_temporary = boto3.resource(
-    "s3",
-    aws_access_key_id=app_settings.S3_TEMPORARY_ACCESS_KEY_ID,
-    aws_secret_access_key=app_settings.S3_TEMPORARY_ACCESS_KEY,
-    region_name="eu-central-1",
-)
+s3_temporary = s3_resource(app_settings.S3_TEMPORARY_ACCESS_KEY_ID, app_settings.S3_TEMPORARY_ACCESS_KEY)
 
 
 def get_range_from_args(args):
@@ -260,7 +248,7 @@ def name_file(column_name, record_name, image_name=""):
 def create_presigned_url(object_name, expiration=7200):
     bucket_name = app_settings.S3_BUCKET_IMAGES_NAME
     try:
-        response = s3_client.generate_presigned_url(
+        response = s3_signing_client.generate_presigned_url(
             "get_object", Params={"Bucket": bucket_name, "Key": object_name}, ExpiresIn=expiration
         )
     except Exception as e:

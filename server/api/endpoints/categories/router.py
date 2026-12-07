@@ -18,5 +18,6 @@ shop_router.include_router(images.router, prefix="/categories-images", tags=["sh
 # shop_public tier
 public_router = APIRouter()
 public_router.include_router(public.router, prefix="/categories", tags=["categories"])
+public_router.include_router(public.catalog_router, prefix="/catalog", tags=["categories"])
 
 __all__ = ["public_router", "router", "shop_router"]

@@ -65,6 +65,11 @@ class ProductResponse(BaseModel):
     image_4: str | None = None
     image_5: str | None = None
     image_6: str | None = None
+    # Stable identifiers for storefront filtering and sitemaps. Additive: older clients ignore them.
+    category_id: str | None = None
+    tag_ids: list[str] = []
+    attribute_option_ids: list[str] = []
+    modified_at: datetime | None = None
 
 
 class Cart(BaseModel):
@@ -210,6 +215,14 @@ def to_response_model(product: ProductTable, lang: Lang, shop) -> ProductRespons
     product_response.image_6 = product.image_6
     product_response.digital = product.digital
     product_response.stock = product.stock
+    product_response.category_id = str(product.category_id) if product.category_id else None
+    product_response.tag_ids = [str(tag.id) for tag in product.tags]
+    product_response.attribute_option_ids = [
+        str(pav.option_id)
+        for pav in product.attribute_values
+        if pav.option_id is not None and pav.attribute is not None
+    ]
+    product_response.modified_at = product.modified_at
 
     return product_response
 
@@ -306,4 +319,7 @@ def get_cart_products(
             response_product = to_response_model(product, lang, shop)
             response_products.append(response_product)
 
+    # Keep the order of the request (the cart order); the query itself has no meaningful order.
+    position = {str(product_id): index for index, product_id in enumerate(cart.products)}
+    response_products.sort(key=lambda p: position.get(p.id, len(position)))
     return response_products

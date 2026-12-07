@@ -8,6 +8,7 @@ from starlette.responses import Response
 
 from server.agent_tags import AgentTag
 from server.api.deps import PageParams, page_params_for
+from server.api.error_handling import raise_status
 from server.api.route_helpers import list_page
 from server.crud.crud_shop import shop_crud
 from server.db.models import ShopTable
@@ -19,6 +20,7 @@ from server.schemas.shop import (
     ShopSchema,
 )
 from server.security import Principal, current_principal, has_admin_group
+from server.settings import app_settings
 
 logger = structlog.get_logger(__name__)
 
@@ -34,7 +36,18 @@ shop_page_params = page_params_for(shop_crud)
     description="Returns all shops on the platform. Supports pagination, filtering, and sorting via common query parameters.",
 )
 def get_multi(response: Response, page: PageParams = Depends(shop_page_params)) -> List[ShopTable]:
+    if app_settings.SINGLE_SHOP_ID:
+        shops = _single_shop()
+        response.headers["Content-Range"] = f"shops 0-{max(len(shops) - 1, 0)}/{len(shops)}"
+        return shops
     return list_page(shop_crud, page, response)
+
+
+def _single_shop() -> List[ShopTable]:
+    """Single-shop mode (``SINGLE_SHOP_ID``): the only shop this deployment serves, if it exists."""
+    shop_id = app_settings.SINGLE_SHOP_ID
+    shop = shop_crud.get(shop_id) if shop_id else None
+    return [shop] if shop else []
 
 
 @router.get(
@@ -57,7 +70,10 @@ def get_multi(response: Response, page: PageParams = Depends(shop_page_params)) 
 def get_my_shops(
     principal: Principal = Depends(current_principal),
 ) -> MyShopsResponse:
-    shops, _ = shop_crud.get_multi(skip=0, limit=1000, filter_parameters=[], sort_parameters=[])
+    if app_settings.SINGLE_SHOP_ID:
+        shops = _single_shop()
+    else:
+        shops, _ = shop_crud.get_multi(skip=0, limit=1000, filter_parameters=[], sort_parameters=[])
     is_admin = has_admin_group(principal.groups)
     if is_admin:
         accessible = shops
@@ -79,8 +95,13 @@ def get_my_shops(
     response_model=ShopSchema,
     status_code=HTTPStatus.CREATED,
     summary="Create shop",
-    description="Create a new shop on the platform. Returns the created shop record.",
+    description=(
+        "Create a new shop on the platform. Returns the created shop record. "
+        "Refused with 403 when the deployment runs in single-shop mode (`SINGLE_SHOP_ID`)."
+    ),
 )
 def create(data: ShopCreate = Body(...)) -> ShopTable:
+    if app_settings.SINGLE_SHOP_ID:
+        raise_status(HTTPStatus.FORBIDDEN, "This deployment serves a single shop; creating shops is disabled")
     logger.info("Saving shop", data=data)
     return shop_crud.create(obj_in=data)

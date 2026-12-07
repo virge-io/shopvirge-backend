@@ -1,10 +1,10 @@
 from uuid import UUID
 
-import boto3
 import structlog
 from botocore.exceptions import ClientError
 from fastapi import APIRouter
 
+from server.services.s3 import s3_client as make_s3_client
 from server.settings import app_settings
 
 logger = structlog.get_logger(__name__)
@@ -28,11 +28,10 @@ def create_presigned_post_url(shop_id: UUID, object_name, fields=None, condition
     s3_name = f"{shop_id}/{object_name}"
 
     # Generate a presigned S3 POST URL
-    s3_client = boto3.client(
-        "s3",
-        aws_access_key_id=app_settings.S3_BUCKET_UPLOAD_ACCESS_KEY_ID,
-        aws_secret_access_key=app_settings.S3_BUCKET_UPLOAD_SECRET_ACCESS_KEY,
-        region_name="eu-central-1",
+    s3_client = make_s3_client(
+        app_settings.S3_BUCKET_UPLOAD_ACCESS_KEY_ID,
+        app_settings.S3_BUCKET_UPLOAD_SECRET_ACCESS_KEY,
+        public=True,
     )
 
     # Todo: do an extra check, to determine if the name already exists!

@@ -43,6 +43,7 @@ PUBLIC_SHOP_ROUTES = {
     ("GET", "/shops/{shop_id}/products/{product_id}/with_attributes"): "public product page",
     ("GET", "/shops/{shop_id}/categories/{category_id}/products"): "public category page",
     ("GET", "/shops/{shop_id}/categories/{category_id}/available-attributes"): "public filter facets",
+    ("GET", "/shops/{shop_id}/catalog/categories"): "public storefront navigation",
     # Checkout: called by anonymous shoppers, guarded by Stripe itself.
     ("POST", "/shops/{shop_id}/stripe/"): "anonymous checkout",
     ("POST", "/shops/{shop_id}/stripe/subscription"): "anonymous checkout",
