@@ -174,6 +174,17 @@ class AppSettings(BaseSettings):
     S3_BUCKET_UPLOAD_IMAGES_NAME: str = "CHANGE_THIS_FOR_IMAGE_UPLOAD"  # used to store images
     S3_BUCKET_UPLOAD_DOWNLOADS_NAME: str = "CHANGE_THIS_FOR_ASSET_UPLOAD"  # used to store downloads
 
+    # S3-compatible storage (MinIO, Ceph, R2, ...). All optional: unset means plain AWS S3, as before.
+    S3_REGION: str = "eu-central-1"
+    # Endpoint the backend uses to reach the storage, e.g. http://minio:9000
+    S3_ENDPOINT_URL: Optional[str] = None
+    # Endpoint browsers use for presigned URLs when it differs from S3_ENDPOINT_URL, e.g. http://localhost:9000
+    S3_PUBLIC_ENDPOINT_URL: Optional[str] = None
+
+    # Community Edition: bind this deployment to one shop. Unset (default) keeps multi-shop behaviour.
+    # When set, creating shops is refused and shop listings only return this shop.
+    SINGLE_SHOP_ID: Optional[str] = None
+
     class Config:
         env_file = ".env"
         extra = "ignore"

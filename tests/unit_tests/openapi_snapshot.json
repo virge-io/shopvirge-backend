@@ -3419,6 +3419,14 @@
       },
       "ProductResponse": {
         "properties": {
+          "attribute_option_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Attribute Option Ids",
+            "type": "array"
+          },
           "attributes": {
             "default": [],
             "items": {
@@ -3430,6 +3438,17 @@
           "category": {
             "title": "Category",
             "type": "string"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
           },
           "category_image": {
             "anyOf": [
@@ -3578,6 +3597,18 @@
             "title": "Max One",
             "type": "boolean"
           },
+          "modified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3659,6 +3690,14 @@
               }
             ],
             "title": "Stock"
+          },
+          "tag_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tag Ids",
+            "type": "array"
           },
           "tags": {
             "default": [],
@@ -6481,7 +6520,7 @@
   "info": {
     "description": "Backend for ShopVirge Shops.",
     "title": "ShopVirge API",
-    "version": "0.9.1"
+    "version": "0.10.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8777,7 +8816,7 @@
         ]
       },
       "post": {
-        "description": "Create a new shop on the platform. Returns the created shop record.",
+        "description": "Create a new shop on the platform. Returns the created shop record. Refused with 403 when the deployment runs in single-shop mode (`SINGLE_SHOP_ID`).",
         "operationId": "create_shops__post",
         "requestBody": {
           "content": {
@@ -11093,6 +11132,54 @@
         ]
       }
     },
+    "/shops/{shop_id}/catalog/categories": {
+      "get": {
+        "description": "Public, read-only list of all categories of a shop with their translations, images and colours, ordered by `order_number`. Storefronts use it for navigation and category pages; the same data is already public through the pricelist.",
+        "operationId": "list_public_categories",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shop_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Shop Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CategorySchema"
+                  },
+                  "title": "Response List Public Categories",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List categories (storefront)",
+        "tags": [
+          "categories"
+        ]
+      }
+    },
     "/shops/{shop_id}/categories-images/": {
       "get": {
         "description": "List all product category images.",
@@ -13371,6 +13458,90 @@
               ],
               "title": "Stock Status",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only products with a price (ex VAT) of at least this amount.",
+            "in": "query",
+            "name": "price_min",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only products with a price (ex VAT) of at least this amount.",
+              "title": "Price Min"
+            }
+          },
+          {
+            "description": "Only products with a price (ex VAT) of at most this amount.",
+            "in": "query",
+            "name": "price_max",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only products with a price (ex VAT) of at most this amount.",
+              "title": "Price Max"
+            }
+          },
+          {
+            "description": "Only products last modified on or after this date (YYYY-MM-DD).",
+            "in": "query",
+            "name": "modified_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only products last modified on or after this date (YYYY-MM-DD).",
+              "title": "Modified From"
+            }
+          },
+          {
+            "description": "Only products last modified on or before this date (YYYY-MM-DD).",
+            "in": "query",
+            "name": "modified_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only products last modified on or before this date (YYYY-MM-DD).",
+              "title": "Modified To"
             }
           },
           {

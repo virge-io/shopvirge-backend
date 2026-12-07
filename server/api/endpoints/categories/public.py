@@ -20,6 +20,7 @@ from server.db.models import (
     AttributeOptionTable,
     AttributeTable,
     AttributeTranslationTable,
+    CategoryTable,
     ProductAttributeValueTable,
     ProductTable,
 )
@@ -28,6 +29,7 @@ from server.schemas.attribute import (
     AvailableAttributeSchema,
     AvailableOptionSchema,
 )
+from server.schemas.category import CategorySchema
 from server.schemas.product import (
     AttributeFilters,
     ProductWithAttributes,
@@ -38,6 +40,31 @@ from server.schemas.product_attribute import ProductAttributeItem
 logger = structlog.get_logger(__name__)
 
 router = APIRouter()
+
+# Mounted at /shops/{shop_id}/catalog: a separate prefix so it cannot shadow the guarded /categories/ list.
+catalog_router = APIRouter()
+
+
+@catalog_router.get(
+    "/categories",
+    response_model=List[CategorySchema],
+    operation_id="list_public_categories",
+    summary="List categories (storefront)",
+    description=(
+        "Public, read-only list of all categories of a shop with their translations, images and colours, "
+        "ordered by `order_number`. Storefronts use it for navigation and category pages; the same data is "
+        "already public through the pricelist."
+    ),
+)
+def list_public_categories(shop_id: UUID) -> List[CategoryTable]:
+    if not shop_crud.get(shop_id):
+        raise_status(HTTPStatus.NOT_FOUND, f"Shop with id {shop_id} not found")
+    return (
+        db.session.query(CategoryTable)
+        .filter(CategoryTable.shop_id == shop_id)
+        .order_by(CategoryTable.order_number, CategoryTable.id)
+        .all()
+    )
 
 
 @router.get(
