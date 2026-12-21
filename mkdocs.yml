@@ -119,6 +119,7 @@ nav:
       - Forms: api/forms.md
       - MCP server: api/mcp.md
       - Admin accounts: api/admin-accounts.md
+      - Payments: api/payments.md
       - Stripe: api/stripe.md
       - Email notifications: api/email-notifications.md
   - Development:

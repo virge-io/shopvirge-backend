@@ -42,6 +42,7 @@ dependencies = [
     "stripe==10.7.0",
     "structlog",
     "uvicorn[standard]>=0.35",
+    "mollie-api-python==4.0.0",
 ]
 
 [dependency-groups]

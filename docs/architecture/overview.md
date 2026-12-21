@@ -24,7 +24,8 @@ Almost every resource is scoped to a shop. Shop-scoped endpoints live under `/sh
 - `/shops/{shop_id}/attributes`
 - `/shops/{shop_id}/prices`
 - `/shops/{shop_id}/accounts`
-- `/shops/{shop_id}/stripe`
+- `/shops/{shop_id}/payments`
+- `/shops/{shop_id}/stripe` (subscriptions, older storefronts)
 - …
 
 Checkout orders are the main exception: they currently live at `/orders`, while still carrying `shop_id` in the payload and database row.
@@ -44,7 +45,7 @@ Four domain tables have companion translation tables that carry per-language nam
 
 ## External integrations
 
-- **Payments:** Stripe (`server/api/endpoints/checkout/stripe.py`).
+- **Payments:** pluggable providers, Mollie and Stripe (`server/payments/`, see [Payments](../api/payments.md)); subscriptions through the Stripe routes in `server/api/endpoints/checkout/stripe.py`.
 - **Auth:** AWS Cognito (`fastapi-cognito`) — see [Authentication](../api/authentication.md).
 - **Error tracking:** Sentry (`SentryAsgiMiddleware` in `server/main.py`).
 - **Email:** SMTP, configured via `SMTP_*` env vars; templates under `server/mail_templates/`.

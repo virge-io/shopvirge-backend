@@ -1,5 +1,8 @@
 # Stripe integration
 
+!!! note "One-off payments moved to the payments API"
+    The storefront now starts one-off payments with `POST /shops/{shop_id}/payments/` (see [Payments](payments.md)); for Stripe shops that runs the same intent code as `POST /shops/{shop_id}/stripe/` (`server/services/stripe_checkout.py`). The `/stripe/` routes stay for older storefronts and for subscriptions.
+
 The backend supports per-shop Stripe accounts: every `ShopTable` row carries its own `stripe_secret_key` and `stripe_public_key`. There is no global Stripe key, so every Stripe call has to choose the correct shop first.
 
 For the end-to-end storefront flow, see [Checkout flow](../architecture/checkout.md). This page stays focused on the backend endpoints and the Stripe objects they create.
@@ -84,8 +87,8 @@ That ID is then reused by both one-time and subscription checkout.
 
 ## Current limitations
 
-- **No webhook handlers yet.** Order completion is driven by the frontend redirect to `/complete/{order_id}`.
-- **No local billing or shipping persistence.** Address data stays inside Stripe Elements for now.
+- **Webhooks cover one-off payments only.** `POST /webhooks/payments/stripe/{shop_id}` verifies signed `payment_intent.*` events and completes the order (see [Payments](payments.md)). Subscription completion is still driven by the storefront's PATCH to `/orders/{order_id}`.
+- **No billing address persistence.** The shipping address is copied from the verified PaymentIntent at completion; billing details stay in Stripe.
 - **The routes are publicly callable.** That is currently required by the storefront checkout flow.
 - **Exceptions are returned directly from the route handlers.** `except Exception: return e` should be replaced with proper HTTP error mapping.
 - **No dedicated customer sync endpoint exists yet.** Checkout only creates the initial Stripe customer link.

@@ -10,7 +10,7 @@ Transactional email is rendered with Jinja2 and sent via SMTP.
 
 ## Order confirmation flow
 
-When an order transitions to "completed" (commit `8dbfd02`), the order endpoint calls:
+When an order transitions to "complete", `notify_order_complete()` in `server/services/order_lifecycle.py` calls the function below. There are two paths into that transition: `PATCH /orders/{order_id}` (subscriptions, older storefronts, admins) and a paid payment from the [payments API](payments.md) (webhook or return-page poll). Both lock the order and skip an order that is already complete, so the mails go out once whichever path wins.
 
 ```python
 send_order_confirmation_emails(order, shop, account)
@@ -47,7 +47,7 @@ If `order_status_mails` is absent from the config the old behaviour is preserved
 ```mermaid
 sequenceDiagram
     autonumber
-    participant EP as orders endpoint<br/>(complete order)
+    participant EP as complete order<br/>(orders PATCH or payment)
     participant Mail as mail.py
     participant J2 as Jinja2 env
     participant SMTP as SMTP server

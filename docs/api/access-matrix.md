@@ -187,6 +187,8 @@ No credential; storefront, checkout and discovery.
 | GET | `/shops/{shop_id}` |  | R | R | R | R | · | · |
 | GET | `/shops/{shop_id}/categories/{category_id}/available-attributes` |  | R | R | R | R | · | · |
 | GET | `/shops/{shop_id}/categories/{category_id}/products` |  | R | R | R | R | · | · |
+| POST | `/shops/{shop_id}/payments/` |  | W | W | W | W | · | · |
+| GET | `/shops/{shop_id}/payments/{payment_id}` |  | R | R | R | R | · | · |
 | GET | `/shops/{shop_id}/prices/` |  | R | R | R | R | · | · |
 | POST | `/shops/{shop_id}/prices/` |  | W | W | W | W | · | · |
 | GET | `/shops/{shop_id}/products/{product_id}` | get_product | R | R | R | R | R | R |
@@ -195,3 +197,4 @@ No credential; storefront, checkout and discovery.
 | POST | `/shops/{shop_id}/stripe/subscription` |  | W | W | W | W | · | · |
 | DELETE | `/shops/{shop_id}/stripe/subscription/{subscription_id}` |  | W | W | W | W | · | · |
 | POST | `/test-forms/` |  | W | W | W | W | · | · |
+| POST | `/webhooks/payments/{provider_id}/{shop_id}` |  | W | W | W | W | · | · |

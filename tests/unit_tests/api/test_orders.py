@@ -10,6 +10,7 @@ from server.api.endpoints.orders import public
 from server.crud.crud_shop import shop_crud
 from server.db import db
 from server.db.models import OrderTable, ProductTable, ShopTable
+from server.services import order_lifecycle
 from server.settings import mail_settings
 from tests.unit_tests.factories.account import make_account
 from tests.unit_tests.factories.api_key import make_api_key
@@ -469,7 +470,7 @@ def _shop_with_stocked_order(stock: int = 5, cleanup: list | None = None) -> dic
 def _capture_confirmation_emails(monkeypatch) -> list:
     sent: list = []
     monkeypatch.setattr(mail_settings, "SHOP_MAIL_ENABLED", True)
-    monkeypatch.setattr(public, "send_order_confirmation_emails", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(order_lifecycle, "send_order_confirmation_emails", lambda **kwargs: sent.append(kwargs))
     return sent
 
 

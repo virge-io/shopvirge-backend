@@ -22,7 +22,7 @@ The main tables and what they hold:
 |-------|---------|
 | `UserTable` | Legacy user records (email, username). Authentication is now handled by Cognito; this table is retained for DB compatibility. |
 | `RoleTable` / `RoleUserTable` | Legacy RBAC tables from the pre-Cognito era. Retained in schema only. |
-| `ShopTable` | Shops: name, config, Stripe keys, VAT rates, webhooks. |
+| `ShopTable` | Shops: name, config, payment provider and its config, Stripe keys, VAT rates, webhooks. |
 | `ShopUserTable` | Legacy user ↔ shop join table. Shop access is now determined by Cognito group membership, not rows in this table. |
 | `ProductTable` | Products: price, tax category, stock, image URLs 1–6, featured/new flags, optional recurring pricing. `short_id` (first 12 chars of UUID, globally unique) is backfilled on creation and used as a stable URL identifier. Optional `sku` (VARCHAR 64, unique per shop) can override `short_id` in URLs. |
 | `ProductTranslationTable` | Per-language product name and description. |
@@ -33,6 +33,7 @@ The main tables and what they hold:
 | `AttributeOptionTable` | Values of an attribute (e.g. "Small", "Red"). |
 | `ProductAttributeValueTable` | Product-specific attribute assignments. |
 | `OrderTable` | Orders: customer order id, order info JSON, status, completion tracking. |
+| `PaymentTable` | Payment attempts at a PSP: provider, provider payment id, amount, normalized status, trimmed raw payload (see [Payments](../api/payments.md)). |
 | `Account` | Shop customer/vendor accounts (`hash_name` supports anonymisation). |
 | `License` | Recurring licence records. |
 | `EarlyAccessTable` | Early-access sign-ups. |
@@ -56,6 +57,7 @@ erDiagram
     ProductTable ||--o{ ProductAttributeValueTable : "has values"
     AttributeOptionTable ||--o{ ProductAttributeValueTable : "value of"
     OrderTable }o--|| Account : "belongs to"
+    OrderTable ||--o{ PaymentTable : "paid via"
 ```
 
 The diagram is illustrative — consult `server/db/models.py` for exact column definitions, nullability, and cascade rules.
