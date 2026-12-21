@@ -19,7 +19,7 @@ modules under their own path segment with their tags, and is included here
 once per tier it takes part in. Nothing below spells a full path or a guard
 per include.
 
-    public          none                          storefront, checkout, system
+    public          none                          storefront, checkout, PSP webhooks, system
     shop_public     none, /shops/{shop_id}        per-shop storefront reads
     authenticated   require_cognito               collection management
     admin           require_cognito, require_admin cross-shop admin views
@@ -46,6 +46,7 @@ from server.api.endpoints.checkout import router as checkout
 from server.api.endpoints.content import router as content
 from server.api.endpoints.images import router as images
 from server.api.endpoints.orders import router as orders
+from server.api.endpoints.payments import router as payments
 from server.api.endpoints.products import router as products
 from server.api.endpoints.revisions import router as revisions
 from server.api.endpoints.shops import router as shops
@@ -89,6 +90,7 @@ shop.include_router(attributes.router)
 shop_public.include_router(products.public_router)
 shop_public.include_router(categories.public_router)
 shop_public.include_router(checkout.shop_public_router)
+shop_public.include_router(payments.shop_public_router)
 
 public.include_router(system.public_router)
 public.include_router(images.public_router)
@@ -96,6 +98,7 @@ public.include_router(content.public_router)
 public.include_router(shops.public_router)
 public.include_router(orders.public_router)
 public.include_router(checkout.public_router)
+public.include_router(payments.public_router)
 
 api_router = APIRouter()
 api_router.include_router(authenticated)

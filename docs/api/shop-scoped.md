@@ -35,7 +35,8 @@ The shop-related domain packages under `server/api/endpoints/`:
 | `products/product_tags.py` | Product ↔ tag links. |
 | `products/prices.py` | Price management. |
 | `accounts/shop.py` | Shop-level customer/vendor accounts. |
-| `checkout/stripe.py` | Stripe integration for one-time PaymentIntents and subscription create/cancel. |
+| `checkout/stripe.py` | Stripe routes for one-time PaymentIntents and subscription create/cancel; one-off checkout now goes through `payments/`. |
+| `payments/` | Provider-agnostic checkout payments (Mollie, Stripe) at `/shops/{shop_id}/payments`, plus the public PSP webhooks at `/webhooks/payments/{provider}/{shop_id}`. See [Payments](payments.md). |
 | `accounts/api_keys.py` | Per-shop API key management (mint, list, revoke). Keys are accepted on tiers that mount `require_shop` without `require_cognito`. |
 | `categories/images.py` | Category image uploads. |
 | `images/shop.py` | Generic shop image uploads. |

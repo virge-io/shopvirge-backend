@@ -47,6 +47,9 @@ PUBLIC_SHOP_ROUTES = {
     ("POST", "/shops/{shop_id}/stripe/"): "anonymous checkout",
     ("POST", "/shops/{shop_id}/stripe/subscription"): "anonymous checkout",
     ("DELETE", "/shops/{shop_id}/stripe/subscription/{subscription_id}"): "anonymous checkout",
+    # Provider-agnostic checkout: only pending orders, amount from the order, completion by verified PSP.
+    ("POST", "/shops/{shop_id}/payments/"): "anonymous checkout",
+    ("GET", "/shops/{shop_id}/payments/{payment_id}"): "anonymous checkout return page",
 }
 
 # A path segment holding a shop id, however it is spelled.

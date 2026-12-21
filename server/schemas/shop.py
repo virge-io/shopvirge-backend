@@ -296,6 +296,9 @@ class ShopConfig(BoilerplateBaseModel):
     config_version: int
     shop_type: ShopType
     stripe_public_key: Optional[str]
+    # Provider for one-off checkout payments ("stripe", "mollie"); the storefront
+    # needs it up front to know whether to ask for a delivery address itself.
+    payment_provider: str = "stripe"
 
 
 class ShopConfigUpdate(BoilerplateBaseModel):

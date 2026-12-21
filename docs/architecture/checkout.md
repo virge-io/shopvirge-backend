@@ -4,6 +4,9 @@ This page documents the checkout flow exposed by this backend. It focuses on the
 
 It also calls out the gaps that still exist, because several checkout concerns are only partially implemented at the moment.
 
+!!! note "One-off checkout uses the payments API"
+    One-off checkout now calls `POST /shops/{shop_id}/payments/` and the return page polls `GET /shops/{shop_id}/payments/{payment_id}`; the backend completes the order. That flow, including Mollie, is documented in [Payments](../api/payments.md). The diagrams below still describe the Stripe objects and the subscription flow, which keeps the storefront PATCH.
+
 ## Scope at a glance
 
 | Flow | Frontend entry point | Stripe object(s) | Current status |

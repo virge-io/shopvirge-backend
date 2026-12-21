@@ -19,8 +19,6 @@ from server.crud.crud_product import as_uuid, product_crud
 from server.crud.crud_shop import shop_crud
 from server.db import db
 from server.db.models import Account, OrderTable
-from server.mail import send_order_confirmation_emails
-from server.schemas import ProductUpdate
 from server.schemas.account import AccountCreate
 from server.schemas.order import (
     OrderCreate,
@@ -33,10 +31,9 @@ from server.schemas.order import (
     OrderUpdated,
 )
 from server.services import stripe_client
+from server.services.order_lifecycle import deduct_stock, notify_order_complete, stock_tracking_enabled
 from server.services.order_payment import OrderPaymentMismatch, fetch_payment_intent, verified_shipping_address
 from server.services.stripe_client import StripeNotConfigured
-from server.settings import mail_settings
-from server.utils.discord.discord import post_discord_order_complete
 
 logger = structlog.get_logger(__name__)
 
@@ -212,29 +209,6 @@ def create(request: Request, data: OrderCreate = Body(...)) -> OrderCreated:
     return created_order
 
 
-def _deduct_stock(order: OrderTable) -> None:
-    """Deduct the order's quantities from product stock inside the caller's transaction.
-
-    Product rows are locked in a fixed order so two orders sharing products can't
-    deadlock, and each deduction starts from the locked (current) stock so
-    concurrent completions can't overwrite each other's deduction.
-    """
-    lines = sorted(order.order_info, key=lambda item: str(item["product_id"]))
-    # One locked query for every line; ``ORDER BY id ... FOR UPDATE`` takes the row locks in id order.
-    products = product_crud.get_many_by_shop_id(order.shop_id, (line["product_id"] for line in lines), for_update=True)
-    for order_product in lines:
-        product = get_or_404(
-            products.get(as_uuid(order_product["product_id"])),
-            f"Product {order_product['product_id']} not found for this shop",
-        )
-        new_stock = product.stock - order_product["quantity"]
-        logger.info(
-            "Updating stock for product", product_id=str(product.id), old_stock=product.stock, new_stock=new_stock
-        )
-        # PATCH semantics: only the field we actually change (see ProductUpdate).
-        product_crud.update(db_obj=product, obj_in=ProductUpdate(stock=new_stock), commit=False)
-
-
 @router.patch(
     "/{order_id}",
     response_model=OrderUpdated,
@@ -309,8 +283,8 @@ def patch(
     # leaves the order pending with its stock untouched.
     order = order_crud.update(db_obj=order, obj_in=item_in, commit=False)
 
-    if item_in.status == "complete" and shop.config["toggles"]["enable_stock_on_products"]:
-        _deduct_stock(order)
+    if item_in.status == "complete" and stock_tracking_enabled(shop):
+        deduct_stock(order)
 
     payment_intent_id = order.stripe_payment_intent_id
     has_shipping_address = bool(order.shipping_address)
@@ -325,36 +299,8 @@ def patch(
     )
 
     updated_order = order_updated(order)
-
-    # Notifications only after the commit, so they can never fire for a write that rolled back. They talk to
-    # SMTP and Discord: gather what they need from the ORM first and give the pooled connection back before the
-    # first remote call.
-    account = account_crud.get(updated_order.account_id) if updated_order.account_id else None
-    account_name = account.name if account else None
-    discord_webhook = shop.discord_webhook
-    shop_name = shop.name
-
-    # Send order confirmation emails (builds them from the database, releases the connection, then sends)
-    if mail_settings.SHOP_MAIL_ENABLED and item_in.status == "complete" and account:
-        try:
-            send_order_confirmation_emails(order=order, shop=shop, account=account)
-        except Exception as e:
-            logger.error("Failed to send order confirmation email", error=str(e))
-    else:
-        db.release_connection()
-
-    try:
-        if discord_webhook is not None and account_name:
-            post_discord_order_complete(
-                f"New order from {account_name}",
-                botname=shop_name,
-                webhook=discord_webhook,
-                order=updated_order,
-                email=account_name,
-            )
-    except Exception as e:
-        logger.error("Failed to post to Discord: ", error=str(e))
-
+    if item_in.status == "complete":
+        notify_order_complete(order, shop)
     return updated_order
 
 

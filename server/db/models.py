@@ -28,6 +28,7 @@ from sqlalchemy import (
     Numeric,
     String,
     TypeDecorator,
+    UniqueConstraint,
     event,
     func,
     text,
@@ -102,6 +103,12 @@ class ShopTable(BaseModel):
     config_version = Column(Integer, nullable=False, server_default="1")
     stripe_secret_key = Column(String(255), nullable=True)
     stripe_public_key = Column(String(255), nullable=True)
+    # Which payment provider handles one-off checkout payments ("stripe", "mollie").
+    # Provider-specific settings live in payment_config, keyed by provider id,
+    # e.g. {"mollie": {"api_key": "live_..."}}. The stripe_* columns above stay
+    # the source of truth for the stripe provider's keys.
+    payment_provider = Column(String(32), nullable=False, server_default="stripe")
+    payment_config = Column(postgresql.JSONB(), nullable=False, server_default="{}")
     vat_standard = Column(Numeric(5, 2), default=Decimal("21.00"))
     vat_lower_1 = Column(Numeric(5, 2), default=Decimal("10.00"))
     vat_lower_2 = Column(Numeric(5, 2), default=Decimal("5.00"))
@@ -265,6 +272,44 @@ class OrderTable(BaseModel):
 
     def __repr__(self):
         return "<Order for shop: %s with total: %s>" % (self.shop.name, self.total)
+
+
+class PaymentTable(BaseModel):
+    """One payment attempt for an order at an external payment provider.
+
+    Orders and payments are deliberately separate: a failed iDEAL payment
+    followed by a successful retry gives two rows for one order. ``status``
+    follows ``server.payments.base.PaymentStatus``; ``raw`` keeps a trimmed
+    provider payload for debugging.
+    """
+
+    __tablename__ = "payments"
+    __table_args__ = (UniqueConstraint("shop_id", "provider_payment_id", name="uq_payments_shop_provider_payment"),)
+    id = Column(
+        UUIDType,
+        server_default=text("uuid_generate_v4()"),
+        primary_key=True,
+        index=True,
+    )
+    shop_id = Column(UUIDType, ForeignKey("shops.id", ondelete="CASCADE"), nullable=False, index=True)
+    order_id = Column(UUIDType, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False)
+    provider_payment_id = Column(String(255), nullable=True)
+    amount = Column(Numeric(12, 2), nullable=False)
+    currency = Column(String(3), nullable=False, server_default="EUR")
+    status = Column(String(16), nullable=False, server_default="created")
+    raw = Column(postgresql.JSONB(), nullable=True)
+    created_at = Column(UtcTimestamp, server_default=text("CURRENT_TIMESTAMP"))
+    modified_at = Column(
+        UtcTimestamp,
+        server_default=text("CURRENT_TIMESTAMP"),
+        server_onupdate=text("CURRENT_TIMESTAMP"),
+    )
+
+    order = relationship("OrderTable", backref=backref("payments", uselist=True, passive_deletes=True))
+
+    def __repr__(self):
+        return f"<Payment {self.provider}:{self.provider_payment_id} {self.status} for order {self.order_id}>"
 
 
 class ProductTable(SoftDeleteMixin, BaseModel):
