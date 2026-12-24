@@ -24,6 +24,19 @@ class CRUDPayment(CRUDBase[PaymentTable, PaymentCreate, PaymentCreate]):
         db.session.commit()
         return payment
 
+    def open_attempts(self, *, order_id: UUID) -> list[PaymentTable]:
+        """The order's attempts that exist at a provider and are not final yet, oldest first."""
+        return (
+            db.session.query(PaymentTable)
+            .filter(
+                PaymentTable.order_id == order_id,
+                PaymentTable.provider_payment_id.isnot(None),
+                PaymentTable.status.in_(("created", "pending")),
+            )
+            .order_by(PaymentTable.created_at)
+            .all()
+        )
+
     def get_by_provider_payment_id(self, *, shop_id: UUID, provider_payment_id: str) -> PaymentTable | None:
         return (
             db.session.query(PaymentTable)

@@ -11,6 +11,7 @@ import hmac
 import json
 import time
 from copy import deepcopy
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -19,6 +20,7 @@ from mollie.api.objects.payment import Payment as MolliePayment
 
 from server.db import db
 from server.db.models import OrderTable, PaymentTable, ProductTable, ShopTable
+from server.payments.base import PaymentProviderNotConfigured
 from server.payments.mollie import MollieProvider
 from server.services import stripe_client
 from tests.unit_tests.factories.account import make_account, make_account_with_stripe
@@ -55,6 +57,8 @@ class FakeMolliePayments:
             "metadata": payload.get("metadata"),
             "redirectUrl": payload.get("redirectUrl"),
             "webhookUrl": payload.get("webhookUrl"),
+            # Mollie decides per payment method; tests opt in with set_cancelable().
+            "isCancelable": False,
             "_links": {"checkout": {"href": CHECKOUT_URL}},
         }
         self.store[payment_id] = data
@@ -66,6 +70,15 @@ class FakeMolliePayments:
     def set_status(self, payment_id, status):
         self.store[payment_id]["status"] = status
 
+    def set_cancelable(self, payment_id, cancelable=True):
+        self.store[payment_id]["isCancelable"] = cancelable
+
+    def delete(self, payment_id, idempotency_key=""):
+        """Mollie's cancel: only for a cancelable payment."""
+        assert self.store[payment_id]["isCancelable"], f"{payment_id} is not cancelable"
+        self.store[payment_id].update(status="canceled", isCancelable=False)
+        return MolliePayment(self.store[payment_id], None)
+
 
 class FakeMollieClient:
     def __init__(self):
@@ -75,7 +88,14 @@ class FakeMollieClient:
 @pytest.fixture()
 def fake_mollie(monkeypatch):
     client = FakeMollieClient()
-    monkeypatch.setattr(MollieProvider, "_get_client", lambda self, shop: client)
+
+    def get_client(self, shop):
+        # Like the real client factory: no api_key in payment_config["mollie"], no client.
+        if not shop.provider_config("mollie").get("api_key"):
+            raise PaymentProviderNotConfigured(f"Shop {shop.shop_id} has no Mollie api_key")
+        return client
+
+    monkeypatch.setattr(MollieProvider, "_get_client", get_client)
     return client
 
 
@@ -326,18 +346,8 @@ WEBHOOK_SECRET = "whsec_test_payments"
 
 
 @pytest.fixture()
-def stripe_order(monkeypatch):
-    shop_id = make_shop(with_config=False, random_shop_name=True)
-    shop = db.session.get(ShopTable, shop_id)
-    shop.stripe_secret_key = "sk_test_dummy"
-    shop.stripe_public_key = "pk_test_dummy"
-    shop.payment_config = {"stripe": {"webhook_secret": WEBHOOK_SECRET}}
-    db.session.commit()
-    account_id = make_account_with_stripe(shop_id, name="stripe@test.local")
-    category = make_category(shop_id=shop_id)
-    p1 = make_product(shop_id=shop_id, category_id=category, main_name="Box 1", shippable=True)
-    p2 = make_product(shop_id=shop_id, category_id=category, main_name="Box 2", shippable=True)
-    order = make_pending_order(shop_id=shop_id, account_id=account_id, product_id_1=p1, product_id_2=p2, total=2.0)
+def fake_stripe(monkeypatch):
+    """PaymentIntents in memory: ``pi_test1``, ``pi_test2``, ... in creation order."""
     monkeypatch.setattr(stripe_client, "configure_for_shop", lambda shop: None)
 
     intents = {}
@@ -345,11 +355,12 @@ def stripe_order(monkeypatch):
 
     def fake_create(**kwargs):
         created.append(kwargs)
+        intent_id = f"pi_test{len(created)}"
         intent = {
-            "id": "pi_test1",
+            "id": intent_id,
             "object": "payment_intent",
             "status": "requires_payment_method",
-            "client_secret": "pi_test1_secret",
+            "client_secret": f"{intent_id}_secret",
             "customer": kwargs["customer"],
             "amount": kwargs["amount"],
             "amount_received": 0,
@@ -362,7 +373,32 @@ def stripe_order(monkeypatch):
 
     monkeypatch.setattr(stripe.PaymentIntent, "create", fake_create)
     monkeypatch.setattr(stripe.PaymentIntent, "retrieve", lambda intent_id, **kwargs: deepcopy(intents[intent_id]))
-    return {"shop_id": shop_id, "order_id": order.id, "intents": intents, "created": created}
+
+    canceled = []
+
+    def fake_cancel(intent_id, **kwargs):
+        canceled.append(intent_id)
+        intents[intent_id]["status"] = "canceled"
+        return deepcopy(intents[intent_id])
+
+    monkeypatch.setattr(stripe.PaymentIntent, "cancel", fake_cancel)
+    return {"intents": intents, "created": created, "canceled": canceled}
+
+
+@pytest.fixture()
+def stripe_order(fake_stripe):
+    shop_id = make_shop(with_config=False, random_shop_name=True)
+    shop = db.session.get(ShopTable, shop_id)
+    shop.stripe_secret_key = "sk_test_dummy"
+    shop.stripe_public_key = "pk_test_dummy"
+    shop.payment_config = {"stripe": {"webhook_secret": WEBHOOK_SECRET}}
+    db.session.commit()
+    account_id = make_account_with_stripe(shop_id, name="stripe@test.local")
+    category = make_category(shop_id=shop_id)
+    p1 = make_product(shop_id=shop_id, category_id=category, main_name="Box 1", shippable=True)
+    p2 = make_product(shop_id=shop_id, category_id=category, main_name="Box 2", shippable=True)
+    order = make_pending_order(shop_id=shop_id, account_id=account_id, product_id_1=p1, product_id_2=p2, total=2.0)
+    return {"shop_id": shop_id, "order_id": order.id, **fake_stripe}
 
 
 def succeed(intent: dict) -> None:
@@ -465,3 +501,388 @@ def test_create_payment_unconfigured_stripe_shop_is_400(test_client):
     response = create_payment(test_client, shop_id, order.id)
     assert response.status_code == 400
     assert db.session.query(PaymentTable).filter(PaymentTable.order_id == order.id).count() == 0
+
+
+# --- Provider selection and switching ---------------------------------------------------------------------
+#
+# A shop has one ``payment_provider`` for new payments, but a payment row remembers its own provider: webhooks
+# name it in the URL and the status poll reads it from the row. So switching a shop only affects payments
+# started after the switch, as long as the old provider's credentials stay in place.
+
+
+@pytest.fixture()
+def dual_shop(fake_mollie, fake_stripe):
+    """A shop holding credentials for both providers; tests pick ``payment_provider``."""
+    shop_id = make_shop(with_config=False, random_shop_name=True)
+    shop = db.session.get(ShopTable, shop_id)
+    shop.stripe_secret_key = "sk_test_dummy"
+    shop.stripe_public_key = "pk_test_dummy"
+    shop.payment_config = {
+        "mollie": {"api_key": "test_dummy_key"},
+        "stripe": {"webhook_secret": WEBHOOK_SECRET},
+    }
+    db.session.commit()
+    account_id = make_account_with_stripe(shop_id, name="dual@test.local")
+    return {"shop_id": shop_id, "account_id": account_id, "mollie": fake_mollie, **fake_stripe}
+
+
+def set_provider(shop_id, provider: str) -> None:
+    db.session.get(ShopTable, shop_id).payment_provider = provider
+    db.session.commit()
+
+
+def new_order(shop, customer_order_id=1) -> OrderTable:
+    """Order for products the shop doesn't hold: nothing shippable, so neither provider needs an address."""
+    return make_pending_order(
+        shop_id=shop["shop_id"],
+        account_id=shop["account_id"],
+        product_id_1=uuid4(),
+        product_id_2=uuid4(),
+        customer_order_id=customer_order_id,
+    )
+
+
+def stripe_succeeded_event(intent: dict) -> dict:
+    return {"id": "evt_switch", "object": "event", "type": "payment_intent.succeeded", "data": {"object": intent}}
+
+
+@pytest.mark.parametrize(
+    "provider, flow, used, unused",
+    [("stripe", "client_confirmation", "stripe", "mollie"), ("mollie", "redirect", "mollie", "stripe")],
+)
+def test_only_the_configured_provider_is_used_when_both_are_configured(
+    test_client, dual_shop, provider, flow, used, unused
+):
+    set_provider(dual_shop["shop_id"], provider)
+    order = new_order(dual_shop)
+
+    response = create_payment(test_client, dual_shop["shop_id"], order.id)
+    assert response.status_code == 201, response.text
+    session = response.json()
+    assert (session["provider"], session["flow"]) == (provider, flow)
+    assert db.session.get(PaymentTable, session["payment_id"]).provider == provider
+
+    calls = {"stripe": len(dual_shop["created"]), "mollie": len(dual_shop["mollie"].payments.created_payloads)}
+    assert calls[used] == 1
+    assert calls[unused] == 0
+
+
+@pytest.mark.parametrize("old, new", [("stripe", "mollie"), ("mollie", "stripe")])
+def test_switching_provider_applies_to_new_payments(test_client, dual_shop, old, new):
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, old)
+    before = create_payment(test_client, shop_id, new_order(dual_shop, customer_order_id=1).id).json()
+
+    set_provider(shop_id, new)
+    after = create_payment(test_client, shop_id, new_order(dual_shop, customer_order_id=2).id).json()
+
+    assert before["provider"] == old
+    assert after["provider"] == new
+    assert len(dual_shop["created"]) == 1
+    assert len(dual_shop["mollie"].payments.created_payloads) == 1
+    # The earlier attempt keeps its provider on the row.
+    assert db.session.get(PaymentTable, before["payment_id"]).provider == old
+
+
+@pytest.mark.parametrize("via", ["webhook", "poll"])
+def test_stripe_payment_started_before_switching_to_mollie_completes_through_stripe(test_client, dual_shop, via):
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, "stripe")
+    order = new_order(dual_shop)
+    session = create_payment(test_client, shop_id, order.id).json()
+    assert session["provider"] == "stripe"
+
+    set_provider(shop_id, "mollie")
+    intent = dual_shop["intents"]["pi_test1"]
+    succeed(intent)
+
+    if via == "webhook":
+        response = signed_stripe_webhook(test_client, shop_id, stripe_succeeded_event(intent))
+        assert response.status_code == 200, response.text
+    else:
+        body = test_client.get(f"/shops/{shop_id}/payments/{session['payment_id']}").json()
+        assert (body["provider"], body["status"]) == ("stripe", "paid")
+
+    assert db.session.get(PaymentTable, session["payment_id"]).status == "paid"
+    assert get_order(order.id).status == "complete"
+    # Mollie was never asked about a Stripe payment.
+    assert dual_shop["mollie"].payments.created_payloads == []
+
+
+@pytest.mark.parametrize("via", ["webhook", "poll"])
+def test_mollie_payment_started_before_switching_to_stripe_completes_through_mollie(test_client, dual_shop, via):
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, "mollie")
+    order = new_order(dual_shop)
+    session = create_payment(test_client, shop_id, order.id).json()
+    assert session["provider"] == "mollie"
+
+    set_provider(shop_id, "stripe")
+    dual_shop["mollie"].payments.set_status("tr_test1", "paid")
+
+    if via == "webhook":
+        assert mollie_webhook(test_client, shop_id).status_code == 200
+    else:
+        body = test_client.get(f"/shops/{shop_id}/payments/{session['payment_id']}").json()
+        assert (body["provider"], body["status"]) == ("mollie", "paid")
+
+    assert get_order(order.id).status == "complete"
+    # Stripe was never asked about a Mollie payment.
+    assert dual_shop["created"] == []
+
+
+def test_mollie_payment_cannot_be_verified_once_its_key_is_removed(test_client, dual_shop):
+    """Switching away must keep the old provider's credentials until its open payments are final."""
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, "mollie")
+    order = new_order(dual_shop)
+    session = create_payment(test_client, shop_id, order.id).json()
+
+    shop = db.session.get(ShopTable, shop_id)
+    shop.payment_provider = "stripe"
+    shop.payment_config = {"stripe": {"webhook_secret": WEBHOOK_SECRET}}
+    db.session.commit()
+    dual_shop["mollie"].payments.set_status("tr_test1", "paid")
+
+    assert mollie_webhook(test_client, shop_id).status_code == 400
+    # The poll answers with the stored status instead of failing, and retries on the next call.
+    body = test_client.get(f"/shops/{shop_id}/payments/{session['payment_id']}").json()
+    assert (body["status"], body["order_status"]) == ("pending", "pending")
+    assert get_order(order.id).status == "pending"
+
+
+def test_webhook_for_a_payment_of_another_shop_is_not_found(test_client, dual_shop, mollie_order):
+    """Payments are looked up per shop: a webhook on one shop's URL can't touch another shop's payment."""
+    create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"])
+    dual_shop["mollie"].payments.set_status("tr_test1", "paid")
+
+    assert mollie_webhook(test_client, dual_shop["shop_id"]).status_code == 404
+    assert get_order(mollie_order["order_id"]).status == "pending"
+
+
+# --- Subscriptions ----------------------------------------------------------------------------------------
+
+
+def recurring_order(shop) -> OrderTable:
+    order = OrderTable(
+        shop_id=shop["shop_id"],
+        account_id=shop["account_id"],
+        customer_order_id=1,
+        order_info=[{"product_id": "product-1", "quantity": 1, "plan": "monthly"}],
+        total=12.34,
+    )
+    db.session.add(order)
+    db.session.commit()
+    return order
+
+
+def test_subscription_uses_stripe_on_a_mollie_shop(test_client, dual_shop, monkeypatch):
+    set_provider(dual_shop["shop_id"], "mollie")
+    order = recurring_order(dual_shop)
+
+    subscriptions = []
+    monkeypatch.setattr(
+        stripe.Price,
+        "list",
+        lambda **_: SimpleNamespace(data=[SimpleNamespace(lookup_key="monthly-product-1", id="price_1")]),
+    )
+
+    def create_subscription(**kwargs):
+        subscriptions.append(kwargs)
+        return SimpleNamespace(
+            id="sub_1",
+            latest_invoice=SimpleNamespace(payment_intent=SimpleNamespace(id="pi_sub_1", client_secret="sub_secret")),
+        )
+
+    monkeypatch.setattr(stripe.Subscription, "create", create_subscription)
+
+    response = test_client.post(f"/shops/{dual_shop['shop_id']}/stripe/subscription?order_id={order.id}")
+    assert response.status_code == 201, response.text
+    assert response.json() == {"clientSecret": "sub_secret", "subscriptionId": "sub_1"}
+
+    (kwargs,) = subscriptions
+    assert kwargs["api_key"] == "sk_test_dummy"
+    assert kwargs["items"] == [{"price": "price_1", "quantity": 1}]
+    assert get_order(order.id).stripe_payment_intent_id == "pi_sub_1"
+    # The payments API was not involved: no Mollie call, no payment row.
+    assert dual_shop["mollie"].payments.created_payloads == []
+    assert db.session.query(PaymentTable).filter(PaymentTable.order_id == order.id).count() == 0
+
+
+@pytest.mark.parametrize("provider", ["stripe", "mollie"])
+def test_payments_api_refuses_recurring_orders(test_client, dual_shop, provider):
+    """Whatever the shop's provider, a recurring order goes to the Stripe subscription route."""
+    set_provider(dual_shop["shop_id"], provider)
+    order = recurring_order(dual_shop)
+
+    response = create_payment(test_client, dual_shop["shop_id"], order.id)
+    assert response.status_code == 422
+    assert "subscription" in response.text
+    assert dual_shop["created"] == []
+    assert dual_shop["mollie"].payments.created_payloads == []
+
+
+# --- One open payment per order ---------------------------------------------------------------------------
+
+
+def test_repeated_mollie_checkout_resumes_the_open_payment(test_client, fake_mollie, mollie_order):
+    first = create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"]).json()
+    second = create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"])
+
+    assert second.status_code == 201, second.text
+    assert second.json()["payment_id"] == first["payment_id"]
+    assert second.json()["redirect_url"] == CHECKOUT_URL
+    assert len(fake_mollie.payments.created_payloads) == 1
+
+
+def test_mollie_checkout_is_refused_while_a_payment_is_processing(test_client, fake_mollie, mollie_order):
+    """A payment past its checkout (bank processing) can't be resumed or canceled: no second payment."""
+    create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"])
+    fake_mollie.payments.set_status("tr_test1", "pending")
+
+    response = create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"])
+    assert response.status_code == 409
+    assert "PAYMENT_IN_PROGRESS" in response.text
+    assert len(fake_mollie.payments.created_payloads) == 1
+
+
+def test_checkout_after_a_missed_webhook_completes_the_paid_order(test_client, fake_mollie, mollie_order):
+    session = create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"]).json()
+    fake_mollie.payments.set_status("tr_test1", "paid")
+
+    response = create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"])
+    assert response.status_code == 409
+    assert "ORDER_NOT_PAYABLE" in response.text
+    assert db.session.get(PaymentTable, session["payment_id"]).status == "paid"
+    assert get_order(mollie_order["order_id"]).status == "complete"
+    assert len(fake_mollie.payments.created_payloads) == 1
+
+
+def test_checkout_after_an_expired_mollie_payment_starts_a_new_one(test_client, fake_mollie, mollie_order):
+    first = create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"]).json()
+    fake_mollie.payments.set_status("tr_test1", "expired")
+
+    second = create_payment(test_client, mollie_order["shop_id"], mollie_order["order_id"])
+    assert second.status_code == 201, second.text
+    assert second.json()["payment_id"] != first["payment_id"]
+    assert db.session.get(PaymentTable, first["payment_id"]).status == "expired"
+    assert len(fake_mollie.payments.created_payloads) == 2
+
+
+def test_switch_to_mollie_cancels_the_orders_open_stripe_intent(test_client, dual_shop):
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, "stripe")
+    order = new_order(dual_shop)
+    stripe_session = create_payment(test_client, shop_id, order.id).json()
+
+    set_provider(shop_id, "mollie")
+    response = create_payment(test_client, shop_id, order.id)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["provider"] == "mollie"
+    assert dual_shop["canceled"] == ["pi_test1"]
+    assert db.session.get(PaymentTable, stripe_session["payment_id"]).status == "canceled"
+
+
+def test_switch_to_stripe_cancels_the_orders_open_mollie_payment(test_client, dual_shop):
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, "mollie")
+    order = new_order(dual_shop)
+    mollie_session = create_payment(test_client, shop_id, order.id).json()
+    dual_shop["mollie"].payments.set_cancelable("tr_test1")
+
+    set_provider(shop_id, "stripe")
+    response = create_payment(test_client, shop_id, order.id)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["provider"] == "stripe"
+    assert dual_shop["mollie"].payments.store["tr_test1"]["status"] == "canceled"
+    assert db.session.get(PaymentTable, mollie_session["payment_id"]).status == "canceled"
+
+
+def test_switch_is_refused_for_an_order_whose_old_payment_cannot_be_canceled(test_client, dual_shop):
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, "mollie")
+    order = new_order(dual_shop)
+    create_payment(test_client, shop_id, order.id)  # open and, like most Mollie methods, not cancelable
+
+    set_provider(shop_id, "stripe")
+    response = create_payment(test_client, shop_id, order.id)
+
+    assert response.status_code == 409
+    assert "PAYMENT_IN_PROGRESS" in response.text
+    assert dual_shop["created"] == []
+
+
+# --- Webhooks and the older Stripe route ------------------------------------------------------------------
+
+
+def test_webhook_from_another_provider_cannot_report_on_a_payment(test_client, dual_shop):
+    """A verified Stripe event naming a Mollie payment's id is not applied to that payment."""
+    shop_id = dual_shop["shop_id"]
+    set_provider(shop_id, "mollie")
+    order = new_order(dual_shop)
+    create_payment(test_client, shop_id, order.id)
+
+    intent = {"id": "tr_test1", "object": "payment_intent", "status": "succeeded", "amount": 200, "currency": "eur"}
+    response = signed_stripe_webhook(test_client, shop_id, stripe_succeeded_event(intent))
+
+    assert response.status_code == 404
+    assert get_order(order.id).status == "pending"
+
+
+def test_legacy_stripe_route_refuses_one_off_payments_on_a_mollie_shop(test_client, dual_shop):
+    set_provider(dual_shop["shop_id"], "mollie")
+    order = new_order(dual_shop)
+
+    response = test_client.post(f"/shops/{dual_shop['shop_id']}/stripe/?order_id={order.id}")
+
+    assert response.status_code == 409
+    assert "PAYMENT_PROVIDER_MISMATCH" in response.text
+    assert dual_shop["created"] == []
+
+
+# --- Completing an order through PATCH /orders/{id} -------------------------------------------------------
+
+
+def test_anonymous_patch_cannot_complete_an_unpaid_order(as_anonymous, fake_mollie, mollie_order):
+    create_payment(as_anonymous, mollie_order["shop_id"], mollie_order["order_id"])
+
+    response = as_anonymous.patch(f"/orders/{mollie_order['order_id']}", json={"status": "complete"})
+
+    assert response.status_code == 401
+    assert "ORDER_PAYMENT_REQUIRED" in response.text
+    assert get_order(mollie_order["order_id"]).status == "pending"
+
+
+def test_anonymous_patch_can_still_cancel_an_order(as_anonymous, fake_mollie, mollie_order):
+    response = as_anonymous.patch(f"/orders/{mollie_order['order_id']}", json={"status": "cancelled"})
+    assert response.status_code == 201, response.text
+    assert get_order(mollie_order["order_id"]).status == "cancelled"
+
+
+def test_anonymous_patch_completes_an_order_with_a_verified_stripe_payment(as_anonymous, stripe_order):
+    """The older storefront flow (and subscriptions) still completes through the PATCH after Stripe's redirect."""
+    create_payment(as_anonymous, stripe_order["shop_id"], stripe_order["order_id"])
+    succeed(stripe_order["intents"]["pi_test1"])
+
+    response = as_anonymous.patch(f"/orders/{stripe_order['order_id']}", json={"status": "complete"})
+    assert response.status_code == 201, response.text
+    assert get_order(stripe_order["order_id"]).status == "complete"
+
+
+def test_shop_staff_can_complete_an_order_by_hand(as_cognito_user, fake_mollie, mollie_order):
+    staff = as_cognito_user([str(mollie_order["shop_id"])])
+
+    response = staff.patch(f"/orders/{mollie_order['order_id']}", json={"status": "complete"})
+    assert response.status_code == 201, response.text
+    assert get_order(mollie_order["order_id"]).status == "complete"
+
+
+def test_staff_of_another_shop_cannot_complete_the_order(as_cognito_user, fake_mollie, mollie_order):
+    other_shop = make_shop(with_config=False, random_shop_name=True)
+    outsider = as_cognito_user([str(other_shop)])
+
+    response = outsider.patch(f"/orders/{mollie_order['order_id']}", json={"status": "complete"})
+    assert response.status_code == 403
+    assert get_order(mollie_order["order_id"]).status == "pending"

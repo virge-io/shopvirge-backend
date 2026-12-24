@@ -214,6 +214,18 @@ async def current_principal(
     return Principal.from_token(token, via=via)
 
 
+async def optional_principal(request: Request) -> Optional[Principal]:
+    """The caller on a public route: ``None`` without a credential, else ``current_principal``.
+
+    For public routes that do more for a known caller (the order PATCH lets shop staff complete an order
+    by hand). A credential that is sent but invalid still answers 401. Reads the headers itself rather
+    than declaring a security scheme, so the route stays public in OpenAPI.
+    """
+    if request.headers.get("x-api-key") is None and not request.headers.get("authorization"):
+        return None
+    return await current_principal(request, None)
+
+
 async def accepts_api_key(_: Optional[str] = Security(_api_key_scheme)) -> None:
     """Documentation only: puts the ``X-API-Key`` security scheme on the operations of a tier.
 

@@ -170,6 +170,18 @@ class PaymentProvider(ABC):
     def get_status(self, *, shop: ShopPaymentSettings, provider_payment_id: str) -> PaymentEvent:
         """Fetch the current status from the PSP (poll-time sync / webhook fallback)."""
 
+    #: Whether ``create_payment`` itself continues the order's open payment (Stripe keeps one intent per order).
+    #: When it does not, the endpoint resumes or cancels an open attempt before starting a new one.
+    resumes_order_payment: bool = False
+
+    def resume_payment(self, *, shop: ShopPaymentSettings, provider_payment_id: str) -> PaymentSession | None:
+        """A session to continue an open payment with, or ``None`` when the customer can't continue it."""
+        return None
+
+    def cancel_payment(self, *, shop: ShopPaymentSettings, provider_payment_id: str) -> bool:
+        """Cancel an open payment at the PSP so it can no longer be paid. ``False`` when the PSP won't cancel it."""
+        return False
+
     def completion_shipping_address(self, *, order: OrderTable, event: PaymentEvent) -> dict[str, Any] | None:
         """Check a 'paid' event against the order; return the delivery snapshot to store, if any.
 

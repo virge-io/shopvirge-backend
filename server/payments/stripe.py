@@ -75,9 +75,14 @@ def _trimmed(intent: dict[str, Any]) -> dict[str, Any]:
     return {key: intent.get(key) for key in ("id", "status", "amount", "amount_received", "currency")}
 
 
+# https://docs.stripe.com/api/payment_intents/cancel
+STRIPE_CANCELABLE_STATUSES = {"requires_payment_method", "requires_confirmation", "requires_action", "requires_capture"}
+
+
 class StripeProvider(PaymentProvider):
     id = "stripe"
     collects_shipping_address = True
+    resumes_order_payment = True
 
     def _api_key(self, shop: ShopPaymentSettings) -> str:
         if not shop.stripe_secret_key:
@@ -130,6 +135,13 @@ class StripeProvider(PaymentProvider):
             raw=_trimmed(intent),
             payload=intent,
         )
+
+    def cancel_payment(self, *, shop: ShopPaymentSettings, provider_payment_id: str) -> bool:
+        api_key = self._api_key(shop)
+        if fetch_payment_intent(provider_payment_id, api_key=api_key).get("status") not in STRIPE_CANCELABLE_STATUSES:
+            return False
+        stripe.PaymentIntent.cancel(provider_payment_id, api_key=api_key)
+        return True
 
     def completion_shipping_address(self, *, order: OrderTable, event: PaymentEvent) -> dict[str, Any] | None:
         products = product_crud.get_many_by_shop_id(order.shop_id, (line["product_id"] for line in order.order_info))
