@@ -5,7 +5,7 @@ description: Pluggable checkout payments for Mollie and Stripe: endpoints, flows
 
 # Payments (provider-agnostic)
 
-One-off checkout payments go through a pluggable provider layer. Each shop selects a payment service provider (PSP) in `ShopTable.payment_provider`, and the storefront talks only to provider-agnostic endpoints. **Mollie** and **Stripe** are implemented; another PSP is one class.
+One-off checkout payments go through a pluggable provider layer. Each shop selects a payment service provider (PSP) in `ShopTable.payment_provider`, and the storefront talks only to provider-agnostic endpoints. **Mollie** and **Stripe** are implemented; another PSP is one class. To configure a shop or switch it between providers, see [Payment providers](../payment-providers.md).
 
 ## At a glance
 
@@ -104,7 +104,7 @@ sequenceDiagram
 
 `created → pending → paid | failed | canceled | expired`
 
-Provider statuses are mapped in each provider module (`MOLLIE_STATUS_MAP`, `STRIPE_INTENT_STATUS_MAP`). A payment never leaves `paid`. A failed, canceled or expired Mollie attempt does not block checkout: the next POST creates a new payment row. Stripe keeps one PaymentIntent per order (the legacy route's rule), so a repeated POST answers with the same payment.
+Provider statuses are mapped in each provider module (`MOLLIE_STATUS_MAP`, `STRIPE_INTENT_STATUS_MAP`). A payment never leaves `paid`. An order has at most one open payment. Before a new attempt, `POST /payments/` checks the order's open attempts at their own provider: a Mollie checkout the customer left (`open`) is resumed with the same `payment_id` and checkout URL; a final status found there is applied (a `paid` one completes the order and answers `409 ORDER_NOT_PAYABLE`); an attempt the provider can cancel is canceled; and one that can still be paid, such as a Mollie payment the bank is processing, answers `409 PAYMENT_IN_PROGRESS`. A failed, canceled or expired attempt does not block checkout: the next POST creates a new payment row. Stripe keeps one PaymentIntent per order (the legacy route's rule), so a repeated POST answers with the same payment.
 
 ## Verification before completion
 
@@ -148,7 +148,7 @@ Mollie refuses non-public webhook URLs, so when `PUBLIC_BASE_URL` points at `loc
 
 ## Adding a provider
 
-1. Implement `PaymentProvider` in `server/payments/<name>.py`: `create_payment`, `handle_webhook`, `get_status`, and optionally `completion_shipping_address` (verification) and `collects_shipping_address`.
+1. Implement `PaymentProvider` in `server/payments/<name>.py`: `create_payment`, `handle_webhook`, `get_status`, and optionally `completion_shipping_address` (verification), `collects_shipping_address`, `resume_payment` and `cancel_payment` (used to keep one open payment per order).
 2. Register an instance in `PROVIDERS` in `server/payments/registry.py`.
 3. Document its `payment_config["<name>"]` keys here.
 4. Fake the PSP client at its seam in `tests/unit_tests/api/test_payments.py` (the Mollie tests fake `MollieProvider._get_client` with real SDK objects).
@@ -159,6 +159,7 @@ Mollie refuses non-public webhook URLs, so when `PUBLIC_BASE_URL` points at `loc
 |---------|-------|
 | `400` on `POST /payments/` | The shop's provider has no credentials (`stripe_secret_key`, or `payment_config.mollie.api_key`). |
 | `422 SHIPPING_ADDRESS_REQUIRED` | Shippable order on a Mollie shop without `shipping_address`. |
-| `409 ORDER_NOT_PAYABLE` | The order is already complete or cancelled. |
+| `409 ORDER_NOT_PAYABLE` | The order is already complete or cancelled, or an earlier attempt turned out to be paid (the order is then completed). |
+| `409 PAYMENT_IN_PROGRESS` | An earlier payment for the order is still open and can't be resumed or canceled (for example a Mollie payment the bank is processing), or its provider's credentials are missing. Retry once it is final. |
 | Payment `paid`, order `pending` | Verification refused completion (amount, customer, or missing Stripe delivery address); see the error log for the order id. |
 | Mollie status never moves locally | No webhook on localhost: poll `GET /payments/{payment_id}`. |

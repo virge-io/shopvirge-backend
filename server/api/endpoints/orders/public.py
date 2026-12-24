@@ -5,7 +5,7 @@ from uuid import UUID
 
 import stripe
 import structlog
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.param_functions import Body
 from sqlalchemy.orm import selectinload
 
@@ -30,6 +30,7 @@ from server.schemas.order import (
     OrderStatusUpdate,
     OrderUpdated,
 )
+from server.security import Principal, optional_principal
 from server.services import stripe_client
 from server.services.order_lifecycle import deduct_stock, notify_order_complete, stock_tracking_enabled
 from server.services.order_payment import OrderPaymentMismatch, fetch_payment_intent, verified_shipping_address
@@ -217,13 +218,17 @@ def create(request: Request, data: OrderCreate = Body(...)) -> OrderCreated:
     description=(
         "Partially update an order — typically to mark it `complete` or `cancelled`. "
         "Setting status to `complete` triggers stock deduction (if enabled), a Discord webhook "
-        "notification, and an order confirmation email. Idempotent: setting the same status twice is a no-op."
+        "notification, and an order confirmation email. Idempotent: setting the same status twice is a no-op. "
+        "Without credentials, `complete` is only accepted for an order paid through its linked Stripe "
+        "PaymentIntent, which is verified first; orders paid through `POST /shops/{shop_id}/payments/` are "
+        "completed by the backend. Shop staff (a credential for the order's shop) may complete any order by hand."
     ),
 )
 def patch(
     *,
     order_id: UUID,
     item_in: OrderStatusUpdate,
+    principal: Principal | None = Depends(optional_principal),
 ) -> OrderUpdated:
     payment = _fetch_completion_payment(order_id) if item_in.status == "complete" else None
     # Row lock: a second update for the same order (double submit, retry, Stripe
@@ -243,6 +248,17 @@ def patch(
 
     shop_id = order.shop_id
     shop = get_or_404(shop_crud.get(shop_id), f"Shop with ID {shop_id} not found")
+
+    # Without a Stripe intent there is no payment this route can verify: only the shop's own staff may complete
+    # such an order by hand (the shop editor's "mark as complete"). Payments-API orders complete from their
+    # verified webhook or poll instead.
+    if item_in.status == "complete" and not order.stripe_payment_intent_id:
+        if principal is None:
+            logger.warning("Refused anonymous completion of an order without a payment", order_id=str(order_id))
+            raise_status(HTTPStatus.UNAUTHORIZED, "ORDER_PAYMENT_REQUIRED: completing this order needs shop staff")
+        if not principal.may_touch(shop_id):
+            raise_status(HTTPStatus.FORBIDDEN, "ORDER_PAYMENT_REQUIRED: completing this order needs shop staff")
+        logger.info("Order completed by hand", order_id=str(order_id), shop_id=str(shop_id), by=principal.label)
 
     if item_in.status == "complete" and order.stripe_payment_intent_id:
         if payment is None:

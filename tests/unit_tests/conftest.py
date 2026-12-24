@@ -49,7 +49,7 @@ from server.db.database import (
     SearchQuery,
 )
 from server.exception_handlers.generic_exception_handlers import problem_detail_handler
-from server.security import CustomCognitoToken, Principal, current_principal
+from server.security import CustomCognitoToken, Principal, current_principal, optional_principal
 from server.settings import app_settings
 from tests.unit_tests.factories.account import make_account
 from tests.unit_tests.factories.attribute import (
@@ -235,6 +235,8 @@ def fastapi_app(database, db_uri):
 
     # A Cognito user in the ``admins`` group, so every guard lets requests through.
     app.dependency_overrides[current_principal] = lambda: _principal(["admins"])
+    # Public routes that do more for a known caller see the same stub user.
+    app.dependency_overrides[optional_principal] = lambda: _principal(["admins"])
 
     return app
 
@@ -271,6 +273,7 @@ def fastapi_app_not_authenticated(database, db_uri):
         raise HTTPException(status_code=401, detail="Not authenticated")
 
     app.dependency_overrides[current_principal] = get_current_active_superuser_override
+    app.dependency_overrides[optional_principal] = lambda: None
 
     return app
 
@@ -310,19 +313,32 @@ def as_cognito_user(fastapi_app):
     Use this to test a plain tenant user — ``as_cognito_user([str(shop_id)])`` —
     or someone with no shop at all.
     """
-    saved = fastapi_app.dependency_overrides.get(current_principal)
+    saved = {dep: fastapi_app.dependency_overrides.get(dep) for dep in (current_principal, optional_principal)}
     try:
 
         def _apply(groups: list) -> TestClient:
-            fastapi_app.dependency_overrides[current_principal] = lambda: _principal(groups)
+            for dep in saved:
+                fastapi_app.dependency_overrides[dep] = lambda: _principal(groups)
             return TestClient(fastapi_app)
 
         yield _apply
     finally:
-        if saved is None:
-            fastapi_app.dependency_overrides.pop(current_principal, None)
-        else:
-            fastapi_app.dependency_overrides[current_principal] = saved
+        for dep, override in saved.items():
+            if override is None:
+                fastapi_app.dependency_overrides.pop(dep, None)
+            else:
+                fastapi_app.dependency_overrides[dep] = override
+
+
+@pytest.fixture()
+def as_anonymous(fastapi_app):
+    """A TestClient without credentials on the public routes that look for an optional caller."""
+    saved = fastapi_app.dependency_overrides.get(optional_principal)
+    fastapi_app.dependency_overrides[optional_principal] = lambda: None
+    try:
+        yield TestClient(fastapi_app)
+    finally:
+        fastapi_app.dependency_overrides[optional_principal] = saved
 
 
 @pytest.fixture
@@ -338,12 +354,15 @@ def real_auth_client(fastapi_app, monkeypatch):
         return _cognito_token(["admins"])
 
     monkeypatch.setattr(server.security.cognito_eu, "auth_required", _cognito_admin)
-    override = fastapi_app.dependency_overrides.pop(current_principal, None)
+    overrides = {
+        dep: fastapi_app.dependency_overrides.pop(dep, None) for dep in (current_principal, optional_principal)
+    }
     try:
         yield TestClient(fastapi_app)
     finally:
-        if override is not None:
-            fastapi_app.dependency_overrides[current_principal] = override
+        for dep, override in overrides.items():
+            if override is not None:
+                fastapi_app.dependency_overrides[dep] = override
 
 
 @pytest.fixture()

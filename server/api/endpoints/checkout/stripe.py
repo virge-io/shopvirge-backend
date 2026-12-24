@@ -63,9 +63,16 @@ def create_payment_intent(shop_id: UUID, order_id: UUID) -> dict[str, str]:
         raise_status(HTTPStatus.UNPROCESSABLE_ENTITY, f"Order with id {order_id} has no payable total")
     if any(item.get("plan") not in {None, "onetime"} for item in order.order_info):
         raise_status(HTTPStatus.UNPROCESSABLE_ENTITY, "Recurring orders must create a subscription")
+    shop = shop_crud.get(shop_id)
+    if shop and shop.payment_provider != "stripe":
+        # One-off payments follow the shop's provider; subscriptions stay on Stripe (see below).
+        raise_status(
+            HTTPStatus.CONFLICT,
+            f"PAYMENT_PROVIDER_MISMATCH: this shop takes payments through {shop.payment_provider}; "
+            "use POST /shops/{shop_id}/payments/",
+        )
 
     try:
-        shop = shop_crud.get(shop_id)
         stripe_client.configure_for_shop(shop)
         intent = start_onetime_payment(order_id, shop_id, api_key=shop.stripe_secret_key)
         return {"clientSecret": str(intent["client_secret"])}

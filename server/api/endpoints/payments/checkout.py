@@ -25,8 +25,10 @@ from server.crud.crud_payment import payment_crud
 from server.crud.crud_product import product_crud
 from server.crud.crud_shop import shop_crud
 from server.db import db
-from server.db.models import OrderTable, PaymentTable
+from server.db.models import OrderTable, PaymentTable, ShopTable
 from server.payments.base import (
+    PaymentEvent,
+    PaymentProvider,
     PaymentProviderError,
     PaymentProviderNotConfigured,
     PaymentRequest,
@@ -109,6 +111,67 @@ def _discard_attempt(payment_id: UUID, status: PaymentStatus | None) -> None:
     db.session.commit()
 
 
+def _settle_open_attempts(
+    shop: ShopTable, provider: PaymentProvider, order_id: UUID, settings: ShopPaymentSettings
+) -> PaymentSessionSchema | None:
+    """Make sure an order never has two open payments the customer could both pay.
+
+    Called before a new attempt is created. An open attempt at the shop's provider is resumed when the provider
+    can (a Mollie checkout the customer left). Any other open attempt, such as a Mollie payment still processing
+    or an earlier provider's after the shop switched, is checked at its own provider: a final status is applied,
+    a cancelable payment is canceled, and one that can still be paid refuses the new payment with 409. A provider
+    whose ``create_payment`` continues the order's payment itself (Stripe) is left to do that.
+    """
+    attempts = [(a.id, a.provider, a.provider_payment_id) for a in payment_crud.open_attempts(order_id=order_id)]
+    for payment_id, provider_id, provider_payment_id in attempts:
+        if provider_id == provider.id and provider.resumes_order_payment:
+            continue
+        try:
+            attempt_provider = get_provider(shop, provider_id)
+            db.release_connection()
+            if provider_id == provider.id:
+                resumed = attempt_provider.resume_payment(shop=settings, provider_payment_id=provider_payment_id)
+                if resumed is not None:
+                    payment = db.session.get(PaymentTable, payment_id, populate_existing=True)
+                    logger.info("Payment resumed", payment_id=str(payment_id), order_id=str(order_id))
+                    return PaymentSessionSchema(
+                        payment_id=payment.id,
+                        order_id=order_id,
+                        provider=provider_id,
+                        status=payment.status,
+                        amount=payment.amount,
+                        currency=payment.currency,
+                        flow=resumed.flow,
+                        redirect_url=resumed.redirect_url,
+                        client_secret=resumed.client_secret,
+                        publishable_key=resumed.publishable_key,
+                    )
+            event = attempt_provider.get_status(shop=settings, provider_payment_id=provider_payment_id)
+            if not event.status.is_terminal and attempt_provider.cancel_payment(
+                shop=settings, provider_payment_id=provider_payment_id
+            ):
+                event = PaymentEvent(
+                    provider_payment_id=provider_payment_id, status=PaymentStatus.CANCELED, raw=event.raw
+                )
+        except PaymentProviderError as e:
+            # Without its provider we can't tell whether the earlier payment can still be paid.
+            _end_failed_step()
+            logger.warning("Open payment could not be checked", payment_id=str(payment_id), error=str(e))
+            raise_status(HTTPStatus.CONFLICT, "PAYMENT_IN_PROGRESS: an earlier payment for this order is still open")
+        except Exception as exc:
+            _end_failed_step()
+            logger.exception("Open payment could not be checked", payment_id=str(payment_id))
+            raise HTTPException(status_code=HTTPStatus.BAD_GATEWAY, detail="PAYMENT_PROVIDER_ERROR") from exc
+
+        apply_payment_event(payment_id=payment_id, event=event, provider=attempt_provider)
+        if event.status == PaymentStatus.PAID:
+            raise_status(HTTPStatus.CONFLICT, "ORDER_NOT_PAYABLE: the order has already been paid")
+        if not event.status.is_terminal:
+            logger.info("Payment refused: an earlier payment is still open", payment_id=str(payment_id))
+            raise_status(HTTPStatus.CONFLICT, "PAYMENT_IN_PROGRESS: an earlier payment for this order is still open")
+    return None
+
+
 @router.post(
     "/",
     response_model=PaymentSessionSchema,
@@ -120,7 +183,9 @@ def _discard_attempt(payment_id: UUID, status: PaymentStatus | None) -> None:
         "`client_confirmation` (confirm in-page with `client_secret` and `publishable_key`, Stripe). "
         "`{payment_id}` in `return_url` is replaced with the new payment's id. Shippable orders need "
         "`shipping_address` when the provider does not collect it (Mollie). The order is completed by the "
-        "provider's webhook or by polling `GET /payments/{payment_id}`, never by the client."
+        "provider's webhook or by polling `GET /payments/{payment_id}`, never by the client. An order has one "
+        "open payment at a time: a checkout the customer left is resumed (same `payment_id`), an earlier open "
+        "payment is canceled when the provider allows it, and otherwise the answer is `409 PAYMENT_IN_PROGRESS`."
     ),
 )
 def create_payment(shop_id: UUID, data: PaymentCreate = Body(...)) -> PaymentSessionSchema:
@@ -139,12 +204,17 @@ def create_payment(shop_id: UUID, data: PaymentCreate = Body(...)) -> PaymentSes
         order.shipping_address = data.shipping_address.model_dump()
     db.session.commit()
 
+    order_id = order.id
+    settings = ShopPaymentSettings.from_shop(shop)
+    resumed = _settle_open_attempts(shop, provider, order_id, settings)
+    if resumed is not None:
+        return resumed
+    order = _payable_order(shop_id, order_id)
+
     payment = payment_crud.create_attempt(
         shop_id=shop_id, order_id=order.id, provider=provider.id, amount=order.total, currency="EUR"
     )
     payment_id = payment.id
-    order_id = order.id
-    settings = ShopPaymentSettings.from_shop(shop)
     request = PaymentRequest(
         payment_id=payment_id,
         order_id=order_id,

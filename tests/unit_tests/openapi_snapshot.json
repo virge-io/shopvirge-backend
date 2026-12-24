@@ -6801,7 +6801,7 @@
   "info": {
     "description": "Backend for ShopVirge Shops.",
     "title": "ShopVirge API",
-    "version": "0.10.0"
+    "version": "0.10.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8809,7 +8809,7 @@
         ]
       },
       "patch": {
-        "description": "Partially update an order \u2014 typically to mark it `complete` or `cancelled`. Setting status to `complete` triggers stock deduction (if enabled), a Discord webhook notification, and an order confirmation email. Idempotent: setting the same status twice is a no-op.",
+        "description": "Partially update an order \u2014 typically to mark it `complete` or `cancelled`. Setting status to `complete` triggers stock deduction (if enabled), a Discord webhook notification, and an order confirmation email. Idempotent: setting the same status twice is a no-op. Without credentials, `complete` is only accepted for an order paid through its linked Stripe PaymentIntent, which is verified first; orders paid through `POST /shops/{shop_id}/payments/` are completed by the backend. Shop staff (a credential for the order's shop) may complete any order by hand.",
         "operationId": "patch_orders__order_id__patch",
         "parameters": [
           {
@@ -12744,7 +12744,7 @@
     },
     "/shops/{shop_id}/payments/": {
       "post": {
-        "description": "Start paying a pending one-off order with the shop's payment provider. The amount is the order's total. Answers with `flow`: `redirect` (send the browser to `redirect_url`, e.g. Mollie) or `client_confirmation` (confirm in-page with `client_secret` and `publishable_key`, Stripe). `{payment_id}` in `return_url` is replaced with the new payment's id. Shippable orders need `shipping_address` when the provider does not collect it (Mollie). The order is completed by the provider's webhook or by polling `GET /payments/{payment_id}`, never by the client.",
+        "description": "Start paying a pending one-off order with the shop's payment provider. The amount is the order's total. Answers with `flow`: `redirect` (send the browser to `redirect_url`, e.g. Mollie) or `client_confirmation` (confirm in-page with `client_secret` and `publishable_key`, Stripe). `{payment_id}` in `return_url` is replaced with the new payment's id. Shippable orders need `shipping_address` when the provider does not collect it (Mollie). The order is completed by the provider's webhook or by polling `GET /payments/{payment_id}`, never by the client. An order has one open payment at a time: a checkout the customer left is resumed (same `payment_id`), an earlier open payment is canceled when the provider allows it, and otherwise the answer is `409 PAYMENT_IN_PROGRESS`.",
         "operationId": "create_payment_shops__shop_id__payments__post",
         "parameters": [
           {

@@ -25,7 +25,7 @@ The shop-related domain packages under `server/api/endpoints/`:
 
 | File | Resource |
 |------|----------|
-| `orders/` | Orders — checkout-facing order creation and status management. Mounted at `/orders` instead of `/shops/{shop_id}/orders`. `PATCH /{order_id}` transitions an order to `complete` or `cancelled`: triggers stock deduction (if enabled), a Discord webhook notification, and an order confirmation email. |
+| `orders/` | Orders — checkout-facing order creation and status management. Mounted at `/orders` instead of `/shops/{shop_id}/orders`. `PATCH /{order_id}` transitions an order to `complete` or `cancelled`: triggers stock deduction (if enabled), a Discord webhook notification, and an order confirmation email. Without credentials, `complete` is accepted only for an order with a verified Stripe PaymentIntent; completing any other order needs a credential for the order's shop (shop staff). |
 | `products/products.py` | Products (public router split out for unauthenticated catalog browsing). When the shop config toggle `force_unique_product_names` is enabled, `POST` and `PUT` reject duplicate `main_name` values with HTTP 409. Each product also carries a `short_id` (12-char UUID prefix) and an optional `sku` for stable, collision-proof PDP URLs. |
 | `categories/categories.py` | Categories (public router split out similarly). |
 | `tags/tags.py` | Tags. |

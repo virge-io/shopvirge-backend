@@ -21,6 +21,7 @@ Repository: https://github.com/virge-io/shopvirge-backend
 - Architecture overview: https://shopvirge.readthedocs.io/en/latest/architecture/overview/
 - Request flow: https://shopvirge.readthedocs.io/en/latest/architecture/request-flow/
 - Checkout flow: https://shopvirge.readthedocs.io/en/latest/architecture/checkout/
+- Payment providers (configuring and switching Stripe/Mollie): https://shopvirge.readthedocs.io/en/latest/payment-providers/
 - Database and models: https://shopvirge.readthedocs.io/en/latest/architecture/database/
 - Migrations: https://shopvirge.readthedocs.io/en/latest/architecture/migrations/
 

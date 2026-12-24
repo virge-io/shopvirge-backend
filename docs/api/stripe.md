@@ -28,6 +28,7 @@ Behavior:
 - reads `Account.details["stripe_customer_id"]`
 - creates a `PaymentIntent`
 - returns `{"clientSecret": ...}`
+- answers `409 PAYMENT_PROVIDER_MISMATCH` when the shop's `payment_provider` is not `stripe`: those shops take one-off payments through `POST /shops/{shop_id}/payments/` only
 
 Current payment methods:
 

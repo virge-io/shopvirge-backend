@@ -67,6 +67,15 @@ def payment_webhook(provider_id: str, shop_id: UUID, request: Request, body: byt
     if not payment:
         # Unknown payment id: 404 so the PSP retries later; a webhook can outrace our own commit.
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Payment not found")
+    if payment.provider != provider.id:
+        # Only the provider a payment was made with may report on it.
+        logger.warning(
+            "Webhook provider does not match the payment",
+            provider=provider_id,
+            payment_provider=payment.provider,
+            payment_id=str(payment.id),
+        )
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Payment not found")
 
     apply_payment_event(payment_id=payment.id, event=event, provider=provider)
     return {"status": "ok"}

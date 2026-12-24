@@ -125,6 +125,26 @@ class MollieProvider(PaymentProvider):
             payload=dict(mollie_payment),
         )
 
+    def resume_payment(self, *, shop: ShopPaymentSettings, provider_payment_id: str) -> PaymentSession | None:
+        """An ``open`` payment still has its hosted checkout: send the customer back there."""
+        mollie_payment = self._get_client(shop).payments.get(provider_payment_id)
+        if mollie_payment.status != "open" or not mollie_payment.checkout_url:
+            return None
+        return PaymentSession(
+            provider_payment_id=provider_payment_id,
+            status=PaymentStatus.PENDING,
+            flow="redirect",
+            redirect_url=mollie_payment.checkout_url,
+            raw=_trimmed(mollie_payment),
+        )
+
+    def cancel_payment(self, *, shop: ShopPaymentSettings, provider_payment_id: str) -> bool:
+        client = self._get_client(shop)
+        if not client.payments.get(provider_payment_id).is_cancelable:
+            return False
+        client.payments.delete(provider_payment_id, idempotency_key=f"cancel-{provider_payment_id}")
+        return True
+
     def completion_shipping_address(self, *, order: OrderTable, event: PaymentEvent) -> dict[str, Any] | None:
         """Only the order the payment was made for, for its full amount, completes.
 

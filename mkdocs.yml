@@ -108,6 +108,7 @@ nav:
       - Overview: architecture/overview.md
       - Request flow: architecture/request-flow.md
       - Checkout flow: architecture/checkout.md
+      - Payment providers: payment-providers.md
       - Database & models: architecture/database.md
       - Migrations: architecture/migrations.md
       - C4 diagrams: architecture/diagrams.md
